@@ -8,7 +8,7 @@ module l1_tree_plru (
     // Bit 2 selects the pair (0 = ways 0/1, 1 = ways 2/3); bits 1 and 0 pick the way within it (0 = lower way).
     always_comb begin
         updated_bits = plru_bits; // Update the tree after accessing a way.
-        case (accessed_way):
+        case (accessed_way)
             2'd0: begin updated_bits[2] = 1'b1; updated_bits[1] = 1'b1; end
             2'd1: begin updated_bits[2] = 1'b1; updated_bits[1] = 1'b0; end
             2'd2: begin updated_bits[2] = 1'b0; updated_bits[0] = 1'b1; end
