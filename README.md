@@ -11,4 +11,3 @@
 | `l2_cache.sv` | Minkyung | Pending | Minkyung |
 | `line_transfer.sv` | Minkyung | Pending | Minkyung |
 
-**Current test results:** 5 passed, 0 failed.
