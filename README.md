@@ -1,13 +1,14 @@
 # ECE180_memory
 
-
 | Module | Owner | RTL Status | Verification |
 |---|---|---|---|
-| `mem_pkg.sv` | YL | Implemented | Pending |
-| `lsu.sv` | YL | Implemented | Basic TB written |
-| `memory_subsystem_top.sv` | YL | Implemented | Integration pending |
-| `l1_cache.sv` | TBD | Skeleton | Pending |
-| `l1_tree_plru.sv` | TBD | Skeleton | Pending |
-| `l2_cache.sv` | TBD | Skeleton | Pending |
-| `l2_bip_lru.sv` | TBD | Skeleton | Pending |
-| `line_transfer.sv` | TBD | Skeleton | Pending |
+| `mem_pkg.sv` | Yvonne | Implemented | Yvonne |
+| `lsu.sv` | Yvonne | Implemented | Yvonne, Amber |
+| `memory_subsystem_top.sv` | Yvonne | Implemented | Yvonne (integration pending) |
+| `l1_tree_plru.sv` | Yvonne | Implemented | Amber |
+| `l2_bip_lru.sv` | Yvonne | Implemented | Amber |
+| `l1_cache.sv` | Minkyung | Implemented | Minkyung |
+| `l2_cache.sv` | Minkyung | Implemented | Minkyung |
+| `line_transfer.sv` | Minkyung | Implemented | Minkyung |
+
+**Current test results:** 5 passed, 0 failed.
