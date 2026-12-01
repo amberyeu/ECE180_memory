@@ -213,9 +213,9 @@ module lsu
                 head_q          <= head_q + 1'b1;
             end
 
+            // update queue occupancy 
             count_q <= count_q + LSQ_CNT_W'(enq) - LSQ_CNT_W'(deq);
 
-            // update queue occupancy 
             unique case (xstate_q)
             // execusion FSM
                 X_IDLE: begin
