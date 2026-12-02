@@ -64,6 +64,13 @@ module l1_cache
         way_hit   = '0;
         hit_way   = '0;
         cache_hit = 1'b0;
+        for (int w=0; w<L1_WAYS; w++) begin
+            if (valid_q[set][w] && tag_q[set][w] == tag) begin
+                way_hit[w] = 1'b1;
+                hit_way = w;
+                cache_hit = 1'b1;
+            end
+        end
     end
 
     assign plru_access_way = hit_way;
@@ -89,8 +96,8 @@ module l1_cache
         if (data_we) data_q[set][data_wway] <= data_wline;
     end
 
-    assign lsu_if.request_ready  = 1'b0;
-    assign lsu_if.response_valid = 1'b0;
+    assign lsu_if.request_ready  = (state_q == S_IDLE);
+    assign lsu_if.response_valid = (state_q == S_RESP);
     assign lsu_if.read_data      = resp_data_q;
     assign lsu_if.error          = resp_err_q;
 
@@ -117,11 +124,11 @@ module l1_cache
             end
         end else begin
             case (state_q)
-                S_IDLE: 
-                S_LOOKUP: 
-                S_MISS_REQ:
-                S_MISS_WAIT:
-                S_RESP: 
+                S_IDLE:     begin end
+                S_LOOKUP:     begin end
+                S_MISS_REQ:    begin end
+                S_MISS_WAIT:    begin end
+                S_RESP:     begin end
                 default: state_q <= S_IDLE;
             endcase
         end
