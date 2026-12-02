@@ -28,15 +28,15 @@ module line_transfer
     word_off_t   beat_q;
     logic        err_q;
 
-    assign mem_if.request_valid  = 1'b0;
-    assign mem_if.write          = 1'b0;
-    assign mem_if.address        = '0;
-    assign mem_if.write_data     = '0;
-    assign mem_if.byte_enable    = '0;
-    assign mem_if.response_ready = 1'b0;
+    assign mem_if.request_valid  = (state_q == X_REQ);
+    assign mem_if.write          = write_q;
+    assign mem_if.address        = {line_q, beat_q, {BYTE_OFF_W{1'b0}}};
+    assign mem_if.write_data     = wdata_q[beat_q];
+    assign mem_if.byte_enable    = write_q ? '1 : '0;
+    assign mem_if.response_ready = (state_q == X_RESP);
 
-    assign busy_o  = 1'b0;
-    assign done_o  = 1'b0;
+    assign busy_o  = (state_q != X_IDLE);
+    assign done_o  = (state_q == X_DONE);
     assign rdata_o = rdata_q;
     assign error_o = err_q;
 
@@ -45,24 +45,46 @@ module line_transfer
             state_q <= X_IDLE;
             write_q <= 1'b0;
             line_q  <= '0;
+            wdata_q <= '0;
+            rdata_q <= '0;
             beat_q  <= '0;
             err_q   <= 1'b0;
         end else begin
             case (state_q)
                 X_IDLE: begin
+                    if (start_i) begin
+                        write_q <= write_i;
+                        line_q  <= line_i;
+                        wdata_q <= wdata_i;
+                        rdata_q <= '0;
+                        beat_q  <= '0;
+                        err_q   <= 1'b0;
+                        state_q <= X_REQ;
+                    end
                 end
                 X_REQ: begin
+                    if (mem_if.request_ready) state_q <= X_RESP;
                 end
                 X_RESP: begin
+                    if (mem_if.response_valid) begin
+                        if (mem_if.error) begin
+                            err_q   <= 1'b1;
+                            state_q <= X_DONE;
+                        end else begin
+                            if (!write_q) rdata_q[beat_q] <= mem_if.read_data;
+                            if (beat_q == word_off_t'(WORDS_PER_LINE - 1)) begin
+                                state_q <= X_DONE;
+                            end else begin
+                                beat_q  <= beat_q + 1'b1;
+                                state_q <= X_REQ;
+                            end
+                        end
+                    end
                 end
-                X_DONE: begin
-                end
+                X_DONE: state_q <= X_IDLE;
                 default: state_q <= X_IDLE;
             endcase
         end
-    end
-
-    always_ff @(posedge clk_i) begin
     end
 
 endmodule

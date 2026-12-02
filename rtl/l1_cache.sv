@@ -42,9 +42,8 @@ module l1_cache
     l1_tag_t    tag;
     word_off_t  woff;
 
-    logic [L1_WAYS-1:0] way_hit;
-    logic               cache_hit;
-    way_t               hit_way;
+    logic cache_hit;
+    way_t hit_way;
 
     way_t       plru_access_way;
     logic [2:0] plru_next;
@@ -54,6 +53,8 @@ module l1_cache
     logic       data_we;
     way_t       data_wway;
     line_data_t data_wline;
+    logic       refill_valid;
+    word_t      refill_word;
 
     assign req_line = line_of(req_addr_q);
     assign set      = l1_index(req_line);
@@ -61,12 +62,10 @@ module l1_cache
     assign woff     = word_of(req_addr_q);
 
     always_comb begin
-        way_hit   = '0;
         hit_way   = '0;
         cache_hit = 1'b0;
-        for (int w=0; w<L1_WAYS; w++) begin
+        for (int w = 0; w < L1_WAYS; w++) begin
             if (valid_q[set][w] && tag_q[set][w] == tag) begin
-                way_hit[w] = 1'b1;
                 hit_way = way_t'(w);
                 cache_hit = 1'b1;
             end
@@ -84,15 +83,17 @@ module l1_cache
 
     always_comb begin
         victim_way = plru_victim;
+        for (int w = L1_WAYS - 1; w >= 0; w--) begin
+            if (!valid_q[set][w]) victim_way = way_t'(w);
+        end
     end
 
     line_data_t hit_line, fill_line;
     always_comb begin
-        hit_line = data_q[set][hit_way];    // current line, store hit
-        fill_line = l1_resp_i.data;     // incoming line, for a refill
+        hit_line  = data_q[set][hit_way];
+        fill_line = l2_resp_i.data;
         if (req_write_q) begin
-            // Handle write request
-            hit_line[woff] = merge_bytes(hit_line[woff], req_wdata_q, req_be_q);
+            hit_line[woff]  = merge_bytes(hit_line[woff], req_wdata_q, req_be_q);
             fill_line[woff] = merge_bytes(fill_line[woff], req_wdata_q, req_be_q);
         end
     end
@@ -105,7 +106,7 @@ module l1_cache
             data_we    = 1'b1;
             data_wway  = hit_way;
             data_wline = hit_line;
-        end else if (state_q == S_MISS_WAIT && l2_resp_valid_i) begin
+        end else if (refill_valid && !l2_resp_i.error) begin
             data_we    = 1'b1;
             data_wway  = victim_way_q;
             data_wline = fill_line;
@@ -116,10 +117,13 @@ module l1_cache
         if (data_we) data_q[set][data_wway] <= data_wline;
     end
 
+    // Forward the incoming word while filling L1. S_RESP holds it if the LSU stalls.
+    assign refill_valid = l2_resp_ready_o && l2_resp_valid_i;
+    assign refill_word  = (req_write_q || l2_resp_i.error) ? '0 : l2_resp_i.data[woff];
     assign lsu_if.request_ready  = (state_q == S_IDLE);
-    assign lsu_if.response_valid = (state_q == S_RESP);
-    assign lsu_if.read_data      = resp_data_q;
-    assign lsu_if.error          = resp_err_q;
+    assign lsu_if.response_valid = (state_q == S_RESP) || refill_valid;
+    assign lsu_if.read_data      = refill_valid ? refill_word : resp_data_q;
+    assign lsu_if.error          = refill_valid ? l2_resp_i.error : resp_err_q;
 
     assign l2_req_valid_o  = (state_q == S_MISS_REQ);
     assign l2_req_o        = l2_req_q;
@@ -144,58 +148,57 @@ module l1_cache
             end
         end else begin
             case (state_q)
-                // Wait for LSU 
-                S_IDLE:     begin 
+                S_IDLE: begin
                     if (lsu_if.request_valid) begin
-                        state_q <= S_LOOKUP;
-                        req_addr_q <= lsu_if.address;
+                        state_q     <= S_LOOKUP;
+                        req_addr_q  <= lsu_if.address;
                         req_write_q <= lsu_if.write;
                         req_wdata_q <= lsu_if.write_data;
                         req_be_q    <= lsu_if.byte_enable;
                     end
                 end
                 // Check tags combinationally on req_addr_q
-                S_LOOKUP:     begin 
+                S_LOOKUP: begin
                     if (cache_hit) begin
-                        if (!req_write_q) resp_data_q <= data_q[set][hit_way][woff];  // load
-                        else              dirty_q[set][hit_way] <= 1'b1;              // store
+                        resp_data_q <= req_write_q ? '0 : data_q[set][hit_way][woff];
+                        if (req_write_q) dirty_q[set][hit_way] <= 1'b1;
                         resp_err_q  <= 1'b0;
                         plru_q[set] <= plru_next;
-                        state_q     <= S_RESP;
+                        state_q    <= S_RESP;
                     end else begin
-                        // Miss
                         victim_way_q          <= victim_way;
                         l2_req_q.fetch_line   <= req_line;
                         l2_req_q.victim_valid <= valid_q[set][victim_way];
                         l2_req_q.victim_dirty <= dirty_q[set][victim_way];
                         l2_req_q.victim_line  <= {tag_q[set][victim_way], set};
                         l2_req_q.victim_data  <= data_q[set][victim_way];
-                        valid_q[set][victim_way] <= 1'b0;   // exclusive - the line belongs to L2
-                        state_q <= S_MISS_REQ;
+                        state_q               <= S_MISS_REQ;
                     end
                 end
-                // Hold l1_req_valid_o until L2 accepts request
-                S_MISS_REQ:    begin 
-                    if (l2_req_ready_i)
-                        state_q <= S_MISS_WAIT;
+                S_MISS_REQ: begin
+                    if (l2_req_ready_i) state_q <= S_MISS_WAIT;
                 end
-                // Wait for the line
-                S_MISS_WAIT:    begin 
-                    if (l2_resp_valid_i) begin
-                        tag_q <= tag;
-                        valid_q <= 1'b1;
-                        dirty_q <= l2_resp_dirty_i;
-                        plru_q[set] <= plru_next;
-                        resp_data_q <= l2_resp_data_i;
-                        resp_err_q <= l2_resp_i.error;
-                        state_q <= S_RESP;
+                S_MISS_WAIT: begin
+                    if (refill_valid) begin
+                        // Keep the old victim resident until the exchange succeeds.
+                        if (!l2_resp_i.error) begin
+                            tag_q[set][victim_way_q]   <= tag;
+                            valid_q[set][victim_way_q] <= 1'b1;
+                            dirty_q[set][victim_way_q] <= l2_resp_i.dirty || req_write_q;
+                            plru_q[set]               <= plru_next;
+                        end
+                        if (lsu_if.response_ready) begin
+                            state_q <= S_IDLE;
+                        end else begin
+                            resp_data_q <= refill_word;
+                            resp_err_q  <= l2_resp_i.error;
+                            state_q     <= S_RESP;
+                        end
                     end
                 end
-                //Hold response_valid until LSU takes it
-                S_RESP:     begin
-                    if (lsu_if.response_ready)
-                        state_q <= S_IDLE;
-                 end
+                S_RESP: begin
+                    if (lsu_if.response_ready) state_q <= S_IDLE;
+                end
                 default: state_q <= S_IDLE;
             endcase
         end
