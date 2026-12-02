@@ -7,7 +7,7 @@
 | `memory_subsystem_top.sv` | Yvonne | Implemented | Yvonne (integration pending) |
 | `l1_tree_plru.sv` | Yvonne | Implemented | Amber |
 | `l2_bip_lru.sv` | Yvonne | Implemented | Amber |
-| `l1_cache.sv` | Minkyung | Pending | Minkyung |
+| `l1_cache.sv` | Amber, Minkyung | Pending | Minkyung |
 | `l2_cache.sv` | Minkyung | Pending | Minkyung |
 | `line_transfer.sv` | Minkyung | Pending | Minkyung |
 
