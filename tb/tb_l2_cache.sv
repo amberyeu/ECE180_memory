@@ -6,13 +6,13 @@ module tb_l2_cache;
     always #5 clk = ~clk;
 
     data_memory_if bus();
-    logic req_valid, req_ready, resp_valid, resp_ready, mem_error;
+    logic req_valid, req_ready, resp_valid, resp_ready, mem_error, mem_fatal;
     l1_l2_req_t req;
     l2_l1_resp_t resp;
-    l2_cache dut (
+    l2_cache #(.MAX_WB_RETRIES(1)) dut (
         .clk_i(clk), .rst_ni(rst_n), .l1_req_valid_i(req_valid), .l1_req_ready_o(req_ready),
         .l1_req_i(req), .l1_resp_valid_o(resp_valid), .l1_resp_ready_i(resp_ready),
-        .l1_resp_o(resp), .mem_if(bus), .mem_error_o(mem_error)
+        .l1_resp_o(resp), .mem_if(bus), .mem_error_o(mem_error), .mem_fatal_o(mem_fatal)
     );
     mem_model mem (.clk_i(clk), .rst_ni(rst_n), .bus(bus));
 
@@ -127,31 +127,53 @@ module tb_l2_cache;
         reads_before = mem.read_requests;
         mem.fail_next('h1008, 1);
         request(COLD, 'h1400, 1);
-        check_response('0, 0, 1);
-        if (find_line('h1400) >= 0 || find_line('h1000) < 0 ||
-            mem.read_requests != reads_before + 8 || mem.write_requests != 3)
-            $fatal(1, "Failed miss writeback did not preserve the resident line");
+        check_response(cold_data);
+        if (find_line('h1400) < 0 || find_line('h1000) >= 0 || mem_fatal ||
+            mem.read_requests != reads_before + 8 || mem.write_requests != 3 + 8)
+            $fatal(1, "Miss writeback should recover on the last allowed retry");
+        request('h1000);
+        check_response(pattern('h1000));
 
-        // Test 3. Return the hit from another set before writing back 0x1000.
+        // Test 3. Return the hit from another set before writing back 0x1400.
         reads_before = mem.read_requests;
         writes_before = mem.write_requests;
-        mem.fail_next('h1004, 1);
-        request('h100, 'h1400, 1);
+        mem.fail_next('h1404, 1);
+        request('h100, 'h1800, 1);
         check_response(pattern('h100), 1, 0, 1);
         if (mem.read_requests != reads_before || mem.write_requests != writes_before ||
-            req_ready || find_line('h100) >= 0 || find_line('h1400) >= 0 || find_line('h1000) < 0)
+            req_ready || find_line('h100) >= 0 || find_line('h1800) >= 0 || find_line('h1400) < 0)
             $fatal(1, "Cross-set response did not precede background writeback");
 
         while (!req_ready) @(negedge clk);
-        if (mem.write_requests != writes_before + 2 + 8 || !mem_error ||
-            find_line('h1400) < 0 || find_line('h1000) >= 0)
+        if (mem.write_requests != writes_before + 2 + 8 || !mem_error || mem_fatal ||
+            find_line('h1800) < 0 || find_line('h1400) >= 0)
             $fatal(1, "Writeback did not retry and complete");
-        request('h1000);
-        check_response(pattern('h1000)); // Read all eight written-back words from memory.
+        request('h1400);
+        check_response(pattern('h1400)); // Read all eight written-back words from memory.
         $display("Tests 2 and 3 passed for refill errors, early response and dirty writeback retry");
 
-        // Test 4. BIP inserts at LRU except on the 32nd insertion, which is MRU.
+        // Test 4. An early hit can complete even if its background writeback goes fatal.
+        cold_miss('h200, 1);
+        writes_before = mem.write_requests;
+        mem.fail_next('h1804, 1, 2);
+        request('h200, 'h1C00, 1);
+        check_response(pattern('h200), 1, 0, 1);
+        while (!mem_fatal) @(negedge clk);
+        victim_way = find_line('h1800);
+        if (victim_way < 0 || find_line('h1C00) >= 0 ||
+            dut.data_q[0][victim_way] !== pattern('h1800) ||
+            dut.req_q.victim_data !== pattern('h1C00))
+            $fatal(1, "Fatal writeback must retain both dirty lines");
+        repeat (10) begin
+            @(negedge clk);
+            if (!mem_fatal || req_ready || bus.request_valid || mem.write_requests != writes_before + 4)
+                $fatal(1, "Fatal state must stop further requests and retries");
+        end
+        $display("Test 4 passed for bounded background retries and dirty data retention");
+
+        // Test 5. BIP inserts at LRU except on the 32nd insertion, which is MRU.
         reset_l2();
+        if (mem_fatal) $fatal(1, "Reset did not clear fatal status");
         for (int i = 1; i <= 33; i++) begin
             addr = 'h40 + i*'h400;
             cold_miss(addr);
@@ -163,7 +185,7 @@ module tb_l2_cache;
         if (mem.write_requests != 0 || mem_error ||
             find_line('h8040) < 0 || find_line('h7C40) >= 0)
             $fatal(1, "Clean eviction or MRU retention did not match BIP");
-        $display("Test 4 passed for BIP and clean eviction");
+        $display("Test 5 passed for BIP and clean eviction");
 
         $display("TB_L2_CACHE PASS");
         $finish;

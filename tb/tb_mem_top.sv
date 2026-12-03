@@ -12,7 +12,8 @@ module tb_mem_top;
     data_memory_if mem_bus();
     memory_subsystem_top dut (
         .clk_i(clk), .rst_ni(rst_n), .backend_if(be), .main_mem_if(mem_bus),
-        .misaligned_o(misaligned), .mem_error_o(mem_error)
+        .misaligned_o(misaligned), .mem_error_o(mem_error),
+        .quiesce_i(1'b0), .drained_o(), .force_reset_req_o(), .mem_fatal_o()
     );
     // A short ready window guarantees request stalls during an eight-word refill.
     mem_model #(.READY_PCT(30), .MAX_LATENCY(3)) mem (

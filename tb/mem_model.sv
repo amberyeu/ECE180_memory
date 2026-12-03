@@ -14,18 +14,19 @@ module mem_model
 
     int read_requests, write_requests, request_stalls, delayed_responses;
     int ready_cycle, cycles_to_reply;
-    bit fail_armed, fail_write;
+    int failures_left;
+    bit fail_write;
     word_t fail_address;
 
     function automatic word_t initial_word(input int index);
         return 'hA5A5_0000 + word_t'(index);
     endfunction
 
-    // Fail one matching word request. Tests call this on a falling edge.
-    task automatic fail_next(input word_t address, input bit store);
+    // Fail the next matching word request(s). Call this on a falling edge.
+    task automatic fail_next(input word_t address, input bit store, input int count = 1);
         fail_address = address;
         fail_write = store;
-        fail_armed = 1;
+        failures_left = count;
     endtask
 
     initial begin
@@ -49,7 +50,7 @@ module mem_model
             bus.response_valid <= 0;
             bus.read_data <= 0;
             bus.error <= 0;
-            fail_armed = 0;
+            failures_left = 0;
         end else begin
             ready_cycle <= (ready_cycle + 1) % 100;
             if (bus.request_valid && !bus.request_ready) request_stalls <= request_stalls + 1;
@@ -59,8 +60,8 @@ module mem_model
                 if (bus.address % WORD_BYTES != 0 || index < 0 || index >= WORDS)
                     $fatal(1, "Invalid test memory address %h", bus.address);
 
-                failed = fail_armed && bus.address == fail_address && bus.write == fail_write;
-                if (failed) fail_armed = 0;
+                failed = failures_left > 0 && bus.address == fail_address && bus.write == fail_write;
+                if (failed) failures_left--;
                 bus.error <= failed;
                 bus.read_data <= bus.write ? 0 : words[index];
                 if (bus.write) begin

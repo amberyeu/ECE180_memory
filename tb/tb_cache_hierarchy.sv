@@ -11,7 +11,8 @@ module tb_cache_hierarchy;
     data_memory_if mem_bus();
     memory_subsystem_top dut (
         .clk_i(clk), .rst_ni(rst_n), .backend_if(be), .main_mem_if(mem_bus),
-        .misaligned_o(misaligned), .mem_error_o(mem_error)
+        .misaligned_o(misaligned), .mem_error_o(mem_error),
+        .quiesce_i(1'b0), .drained_o(), .force_reset_req_o(), .mem_fatal_o()
     );
     mem_model mem (.clk_i(clk), .rst_ni(rst_n), .bus(mem_bus));
 

@@ -1,7 +1,10 @@
 module l2_cache
     import rv32_ooo_pkg::*;
     import mem_pkg::*;
-(
+#(
+    // Retries after the first writeback attempt. Zero means one attempt.
+    parameter int unsigned MAX_WB_RETRIES = 2
+) (
     input logic clk_i,
     input logic rst_ni,
 
@@ -14,11 +17,12 @@ module l2_cache
 
     data_memory_if.client mem_if,
 
-    output logic mem_error_o
+    output logic mem_error_o,
+    output logic mem_fatal_o
 );
 
     typedef enum logic [2:0] {
-        S_IDLE, S_LOOKUP, S_REFILL, S_MISS_WB, S_RESP, S_HIT_WB
+        S_IDLE, S_LOOKUP, S_REFILL, S_MISS_WB, S_RESP, S_HIT_WB, S_FATAL
     } l2_state_e;
 
     l2_tag_t              tag_q   [L2_SETS][L2_WAYS];
@@ -32,6 +36,8 @@ module l2_cache
     l1_l2_req_t  req_q;
     l2_l1_resp_t resp_q;
     logic        mem_error_q;
+    localparam int WB_RETRY_W = MAX_WB_RETRIES == 0 ? 1 : $clog2(64'(MAX_WB_RETRIES) + 64'd1);
+    logic [WB_RETRY_W-1:0] wb_retries_q;
 
     l2_index_t f_set, v_set;
     l2_tag_t   f_tag, v_tag;
@@ -108,6 +114,7 @@ module l2_cache
     assign l1_req_ready_o  = (state_q == S_IDLE);
     assign l1_resp_valid_o = ((state_q == S_LOOKUP) && f_hit) || (state_q == S_RESP);
     assign mem_error_o     = mem_error_q;
+    assign mem_fatal_o     = (state_q == S_FATAL);
 
     always_comb begin
         l1_resp_o = resp_q;
@@ -130,11 +137,12 @@ module l2_cache
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
-            state_q     <= S_IDLE;
-            req_q       <= '0;
-            resp_q      <= '0;
-            bip_cnt_q   <= '0;
-            mem_error_q <= 1'b0;
+            state_q      <= S_IDLE;
+            req_q        <= '0;
+            resp_q       <= '0;
+            bip_cnt_q    <= '0;
+            mem_error_q  <= 1'b0;
+            wb_retries_q <= '0;
             for (int s = 0; s < L2_SETS; s++) begin
                 valid_q[s] <= '0;
                 dirty_q[s] <= '0;
@@ -159,8 +167,9 @@ module l2_cache
             case (state_q)
                 S_IDLE: begin
                     if (l1_req_valid_i) begin
-                        req_q   <= l1_req_i;
-                        state_q <= S_LOOKUP;
+                        req_q        <= l1_req_i;
+                        wb_retries_q <= '0;
+                        state_q      <= S_LOOKUP;
                     end
                 end
                 S_LOOKUP: begin
@@ -179,20 +188,24 @@ module l2_cache
                         state_q <= !xfer_err && victim_needs_wb ? S_MISS_WB : S_RESP;
                     end
                 end
-                S_MISS_WB: begin
+                S_MISS_WB, S_HIT_WB: begin
                     if (xfer_done) begin
-                        resp_q.error <= xfer_err;
-                        state_q      <= S_RESP;
+                        if (!xfer_err) begin
+                            state_q <= state_q == S_HIT_WB ? S_IDLE : S_RESP;
+                        end else if (wb_retries_q == WB_RETRY_W'(MAX_WB_RETRIES)) begin
+                            // Keep the dirty resident and the captured L1 victim
+                            // intact until the system handles the fatal fault.
+                            state_q <= S_FATAL;
+                        end else begin
+                            // The transfer engine restarts at word zero.
+                            wb_retries_q <= wb_retries_q + 1'b1;
+                        end
                     end
                 end
                 S_RESP: begin
                     if (l1_resp_ready_i) state_q <= S_IDLE;
                 end
-                S_HIT_WB: begin
-                    // L1 already took the hit. Keep both dirty lines safe and
-                    // retry the writeback before accepting another request.
-                    if (xfer_done && !xfer_err) state_q <= S_IDLE;
-                end
+                S_FATAL: state_q <= S_FATAL;
                 default: state_q <= S_IDLE;
             endcase
         end
