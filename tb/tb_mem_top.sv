@@ -22,10 +22,13 @@ module tb_mem_top;
     rob_tag_t next_tag = '0;
     int l1_misses = 0;
     int l2_hits = 0;
+    int l1_requests = 0;
 
     always @(posedge clk) begin
         if (rst_n && dut.l2_req_valid && dut.l2_req_ready)
             l1_misses++;
+        if (rst_n && dut.lsu_l1_if.request_valid && dut.lsu_l1_if.request_ready)
+            l1_requests++;
         if (rst_n && dut.u_l2.promote_hit) begin
             l2_hits++;
             if (!dut.lsu_l1_if.response_valid || !dut.lsu_l1_if.response_ready ||
@@ -34,6 +37,7 @@ module tb_mem_top;
         end
     end
 
+    // Added helpfer functions:
     // Issue one word load or store and check the backend result.
     task automatic test_word(input bit store, input word_t addr, input word_t data,
                              input word_t expected, input int hold_cycles = 0,
@@ -82,8 +86,85 @@ module tb_mem_top;
         be.result_ready = 0;
     endtask
 
+   // Issue one byte, halfword or word load or store and check the backend result.
+    task automatic test_sized(input bit store, input mem_size_e size, input bit uns,
+                              input word_t addr, input word_t data, input word_t expected);
+        renamed_uop_t uop;
+
+        uop = '0;
+        uop.decoded.mem_cmd = store ? MEM_STORE : MEM_LOAD;
+        uop.decoded.mem_size = size;
+        uop.decoded.load_unsigned = uns;
+        uop.rob_tag = next_tag;
+        uop.has_destination = !store;
+        uop.pdst = phys_reg_t'(2);
+        next_tag = increment_rob_tag(next_tag, 2'd1);
+
+        @(negedge clk);
+        be.rob_head_tag = uop.rob_tag;
+        be.issue_uop = uop;
+        be.source_1 = addr;
+        be.source_2 = data;
+        be.issue_valid = 1;
+        do @(posedge clk); while (!be.issue_ready);
+        @(negedge clk);
+        be.issue_valid = 0;
+
+        do @(posedge clk); while (!be.result_valid);
+        if (be.result.rob_tag !== uop.rob_tag || be.result.writeback_valid !== !store ||
+            be.result.value !== expected || (!store && be.result.writeback_pdst !== uop.pdst))
+            $fatal(1, "Result for %h expected %h, got %h with writeback=%b",
+                   addr, expected, be.result.value, be.result.writeback_valid);
+        @(negedge clk);
+        be.result_ready = 1;
+        @(posedge clk);
+        @(negedge clk);
+        be.result_ready = 0;
+    endtask
+
+    // Issue one word load or store without waiting for its result.
+    task automatic issue_only(input bit store, input word_t addr, input word_t data,
+                              output rob_tag_t tag);
+        renamed_uop_t uop;
+
+        uop = '0;
+        uop.decoded.mem_cmd = store ? MEM_STORE : MEM_LOAD;
+        uop.decoded.mem_size = MEM_WORD;
+        uop.rob_tag = next_tag;
+        uop.has_destination = !store;
+        uop.pdst = phys_reg_t'(3);
+        tag = next_tag;
+        next_tag = increment_rob_tag(next_tag, 2'd1);
+
+        @(negedge clk);
+        be.issue_uop = uop;
+        be.source_1 = addr;
+        be.source_2 = data;
+        be.issue_valid = 1;
+        do @(posedge clk); while (!be.issue_ready);
+        @(negedge clk);
+        be.issue_valid = 0;
+    endtask
+
+    // Check the next backend result against a tag issued by issue_only.
+    task automatic expect_result(input rob_tag_t tag, input bit writeback, input word_t expected);
+        do @(posedge clk); while (!be.result_valid);
+        if (be.result.rob_tag !== tag || be.result.writeback_valid !== writeback ||
+            (writeback && (be.result.value !== expected ||
+                           be.result.writeback_pdst !== phys_reg_t'(3))))
+            $fatal(1, "Result for tag %0d expected %h, got tag %0d value %h",
+                   flatten_rob_tag(tag), expected,
+                   flatten_rob_tag(be.result.rob_tag), be.result.value);
+        @(negedge clk);
+        be.result_ready = 1;
+        @(posedge clk);
+        @(negedge clk);
+        be.result_ready = 0;
+    endtask
+    
     initial begin
-        int reads_before, writes_before, misses_before, hits_before, stalls_before;
+        int reads_before, writes_before, misses_before, hits_before, stalls_before, requests_before;
+        rob_tag_t blocker, store_tag, fwd_tag, indep_tag;
         word_t addr, expected_word;
 
         be.issue_valid = 0;
@@ -163,6 +244,52 @@ module tb_mem_top;
         if (misaligned) $fatal(1, "Unexpected misalignment");
         $display("PASS 5/5 Refill stopped at beat 4 with no load writeback. Retry fetched all 8 words.");
 
+         // 6. Store one byte to a cold line, then check signed and unsigned byte and
+        // halfword loads. Line 0x080 uses an empty L1 set, so the refill evicts nothing.
+        reads_before = mem.read_requests;
+        writes_before = mem.write_requests;
+        misses_before = l1_misses;
+        test_sized(1, MEM_BYTE, 0, 'h08F, 'h0000_0080, 0);
+        if (l1_misses != misses_before + 1 || mem.read_requests != reads_before + WORDS_PER_LINE ||
+            mem.write_requests != writes_before)
+            $fatal(1, "Store miss should refill one line and write nothing to main memory");
+        test_sized(0, MEM_BYTE, 0, 'h08F, 0, 'hFFFF_FF80);
+        test_sized(0, MEM_BYTE, 1, 'h08F, 0, 'h0000_0080);
+        test_sized(1, MEM_HALF, 0, 'h08C, 'h0000_BEEF, 0);
+        test_sized(0, MEM_HALF, 0, 'h08C, 0, 'hFFFF_BEEF);
+        test_sized(0, MEM_HALF, 1, 'h08C, 0, 'h0000_BEEF);
+        test_sized(0, MEM_WORD, 0, 'h08C, 0, 'h80A5_BEEF);
+        test_sized(0, MEM_WORD, 0, 'h088, 0, mem.initial_word('h088/WORD_BYTES));
+        if (l1_misses != misses_before + 1 || mem.read_requests != reads_before + WORDS_PER_LINE)
+            $fatal(1, "Accesses after the refill should hit in L1");
+        $display("PASS 6/7 Byte store miss allocated the line. LB/LBU/LH/LHU/LW returned merged data.");
+
+        // 7. Hold an older instruction at the ROB head. A load to the store's word is
+        // forwarded without L1, and a load to another word reaches L1 while the store waits.
+        blocker = next_tag;
+        next_tag = increment_rob_tag(next_tag, 2'd1);
+        @(negedge clk);
+        be.rob_head_tag = blocker;
+        requests_before = l1_requests;
+        issue_only(1, 'h0A0, 'h1234_5678, store_tag);
+        issue_only(0, 'h0A0, 0, fwd_tag);
+        expect_result(fwd_tag, 1, 'h1234_5678);
+        if (l1_requests != requests_before)
+            $fatal(1, "Forwarded load or blocked store reached L1");
+        issue_only(0, 'h0A4, 0, indep_tag);
+        expect_result(indep_tag, 1, mem.initial_word('h0A4/WORD_BYTES));
+        if (l1_requests != requests_before + 1)
+            $fatal(1, "Only the independent load should reach L1 while the store waits");
+        @(negedge clk);
+        be.rob_head_tag = store_tag;
+        expect_result(store_tag, 0, 0);
+        if (l1_requests != requests_before + 2)
+            $fatal(1, "Store should reach L1 only at the ROB head");
+        reads_before = mem.read_requests;
+        test_word(0, 'h0A0, 0, 'h1234_5678);
+        if (mem.read_requests != reads_before)
+            $fatal(1, "Stored word should be read back from L1");
+        $display("PASS 7/7 Load forwarded 12345678 without L1. Store reached L1 only at the ROB head.");
         $display("TB_MEM_TOP PASS");
         $finish;
     end
