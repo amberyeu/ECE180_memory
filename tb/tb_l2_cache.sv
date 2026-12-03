@@ -22,7 +22,7 @@ module tb_l2_cache;
 
     function automatic line_data_t pattern(input word_t addr);
         line_data_t data;
-        for (int i = 0; i < WORDS_PER_LINE; i++) data[i] = 'hABCD_0000 + addr + i;
+        for (int i = 0; i < WORDS_PER_LINE; i++) data[i] = 'h9136_0000 + addr + i;
         return data;
     endfunction
 

@@ -173,17 +173,17 @@ module tb_cache_hierarchy;
         repeat (3) @(negedge clk);
         rst_n = 1;
 
-        // Test 1. At 0x11C, 80123456 becomes BEEFA656 after the two partial stores.
+        // Test 1. At 0x11C, 80123456 becomes 9372A656 after the two partial stores.
         test_op(1, MEM_WORD, 0, 'h11C, 'h8012_3456, 0);
         test_op(1, MEM_BYTE, 0, 'h11D, 'hA6, 0);
-        test_op(1, MEM_HALF, 0, 'h11E, 'hBEEF, 0);
-        test_op(0, MEM_WORD, 0, 'h11C, 0, 'hBEEF_A656);
+        test_op(1, MEM_HALF, 0, 'h11E, 'h9372, 0);
+        test_op(0, MEM_WORD, 0, 'h11C, 0, 'h9372_A656);
         test_op(0, MEM_BYTE, 0, 'h11D, 0, 'hFFFF_FFA6);
         test_op(0, MEM_BYTE, 1, 'h11D, 0, 'hA6);
         test_op(0, MEM_HALF, 0, 'h11C, 0, 'hFFFF_A656);
         test_op(0, MEM_HALF, 1, 'h11C, 0, 'hA656);
-        test_op(0, MEM_HALF, 0, 'h11E, 0, 'hFFFF_BEEF);
-        test_op(0, MEM_HALF, 1, 'h11E, 0, 'hBEEF);
+        test_op(0, MEM_HALF, 0, 'h11E, 0, 'hFFFF_9372);
+        test_op(0, MEM_HALF, 1, 'h11E, 0, 'h9372);
         if (l1_misses != 1 || mem.read_requests != 8)
             $fatal(1, "Only the first access should miss");
         $display("Test 1 passed for load/store sizes, sign extension, and L1 hits");
@@ -195,12 +195,12 @@ module tb_cache_hierarchy;
         hits_before = l2_hits;
         reads_before = mem.read_requests;
         writes_before = mem.write_requests;
-        test_op(0, MEM_BYTE, 0, 'h11F, 0, 'hFFFF_FFBE, 0, 3);
+        test_op(0, MEM_BYTE, 0, 'h11F, 0, 'hFFFF_FF93, 0, 3);
         if (l2_hits != hits_before + 1 || mem.read_requests != reads_before ||
             mem.write_requests != writes_before)
             $fatal(1, "Expected an L2 hit with zero main-memory traffic");
         misses_before = l1_misses;
-        test_op(0, MEM_WORD, 0, 'h11C, 0, 'hBEEF_A656);
+        test_op(0, MEM_WORD, 0, 'h11C, 0, 'h9372_A656);
         if (l1_misses != misses_before) $fatal(1, "Promoted line did not hit in L1");
         $display("Test 2 passed for the L2 hit bypass and L1 promotion");
 
@@ -217,7 +217,7 @@ module tb_cache_hierarchy;
         test_op(0, MEM_WORD, 0, 'h1800, 0, 0, 1, 3);
         if (!mem_error) $fatal(1, "Failed load did not set sticky memory error");
         mem.fail_next('h1800, 0);
-        test_op(1, MEM_WORD, 0, 'h1800, 'hDEAD_BEEF, 0, 1);
+        test_op(1, MEM_WORD, 0, 'h1800, 'h7639_8254, 0, 1);
         test_op(0, MEM_WORD, 0, 'h1800, 0, mem.initial_word('h1800/4));
         if (!mem_error) $fatal(1, "Memory error did not stay set");
         $display("Test 5 passed for faults, held results, and recovery");

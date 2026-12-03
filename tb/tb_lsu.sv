@@ -208,7 +208,7 @@ module tb_lsu;
         all_loads(32'h100);
         for (int o = 0; o < 4; o++)    issue(1, MEM_BYTE, 0, 32'h200 + o, 32'h80 + o);
         for (int o = 0; o < 4; o += 2) issue(1, MEM_HALF, 0, 32'h210 + o, 32'h8001 + o);
-        issue(1, MEM_WORD, 0, 32'h220, 32'hDEAD_BEEF);
+        issue(1, MEM_WORD, 0, 32'h220, 32'h7639_8254);
         all_loads(32'h200);
         all_loads(32'h210);
         all_loads(32'h220);
@@ -217,7 +217,7 @@ module tb_lsu;
         // 2. store waiting for the ROB head. same-address loads must be forwarded, unrelated load must go ahead
         $display("Test 2: forwarding while a store waits for the ROB head");
         block_rob_head(blocker);
-        issue(1, MEM_WORD, 0, 32'h300, 32'hCAFE_F00D);
+        issue(1, MEM_WORD, 0, 32'h300, 32'h9186_4053);
         c0 = completed;
         issue(0, MEM_WORD, 0, 32'h300);              // forwarded word
         issue(0, MEM_BYTE, 1, 32'h303);              // forwarded byte
@@ -227,7 +227,7 @@ module tb_lsu;
             errors++;
             $display("ERROR: only %0d of 3 loads finished while the older store was blocked", completed - c0);
         end
-        if (mem[32'h300 >> 2] === 32'hCAFE_F00D) begin
+        if (mem[32'h300 >> 2] === 32'h9186_4053) begin
             errors++;
             $display("ERROR: store was written to memory before it reached the ROB head");
         end

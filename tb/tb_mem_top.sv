@@ -187,7 +187,7 @@ module tb_mem_top;
         $display("PASS 1/5 Cold miss fetched 8 words. A second word hit in L1.");
 
         // 2. Make line 0x100 dirty, then push it to L2 with four L1 conflicts.
-        test_word(1, 'h11C, 'hCAFE_BABE, 0);
+        test_word(1, 'h11C, 'h9281_7463, 0);
         for (int i = 1; i <= L1_WAYS; i++) begin
             addr = 'h11C + i*'h400;
             test_word(0, addr, 0, mem.initial_word(int'(addr/WORD_BYTES)));
@@ -195,34 +195,34 @@ module tb_mem_top;
         hits_before = l2_hits;
         reads_before = mem.read_requests;
         writes_before = mem.write_requests;
-        test_word(0, 'h11C, 0, 'hCAFE_BABE);
+        test_word(0, 'h11C, 0, 'h9281_7463);
         if (l2_hits != hits_before + 1 || mem.read_requests != reads_before ||
             mem.write_requests != writes_before)
             $fatal(1, "Expected exactly one L2 hit and no main-memory traffic");
         misses_before = l1_misses;
-        test_word(0, 'h11C, 0, 'hCAFE_BABE);
+        test_word(0, 'h11C, 0, 'h9281_7463);
         if (l1_misses != misses_before) $fatal(1, "Promoted line did not hit in L1");
-        $display("PASS 2/5 L2 sent CAFEBABE to the LSU on the promotion edge. No DRAM access.");
+        $display("PASS 2/5 L2 sent 92817463 to the LSU on the promotion edge. No DRAM access.");
 
         // 3. These addresses share another L1 and L2 set. Eight dirty lines fit
         // across the two levels. The ninth evicts L2's LRU line, 0xC20.
         writes_before = mem.write_requests;
         for (int i = 0; i < L1_WAYS + L2_WAYS; i++)
-            test_word(1, 'h020 + i*'h400, 'hDADA_0000 + i, 0);
+            test_word(1, 'h020 + i*'h400, 'h9307_0000 + i, 0);
         if (mem.write_requests != writes_before) $fatal(1, "Eviction occurred before both sets filled");
-        test_word(1, 'h2020, 'hDADA_0008, 0);
+        test_word(1, 'h2020, 'h9307_0008, 0);
         if (mem.write_requests != writes_before + WORDS_PER_LINE)
             $fatal(1, "Dirty eviction should write exactly one line");
         for (int i = 0; i < WORDS_PER_LINE; i++) begin
-            expected_word = i == 0 ? 'hDADA_0003 : mem.initial_word('hC20/WORD_BYTES + i);
+            expected_word = i == 0 ? 'h9307_0003 : mem.initial_word('hC20/WORD_BYTES + i);
             if (mem.words['hC20/WORD_BYTES + i] !== expected_word)
                 $fatal(1, "Wrong writeback data at word %0d of line 0xC20", i);
         end
         reads_before = mem.read_requests;
-        test_word(0, 'hC20, 0, 'hDADA_0003);
+        test_word(0, 'hC20, 0, 'h9307_0003);
         if (mem.read_requests != reads_before + WORDS_PER_LINE)
             $fatal(1, "Evicted line was not fetched from main memory");
-        $display("PASS 3/5 Dirty victim 0xC20 wrote all 8 words. Reload returned DADA0003.");
+        $display("PASS 3/5 Dirty victim 0xC20 wrote all 8 words. Reload returned 93070003.");
 
         // 4. A cold refill sees memory wait states. The backend also holds the result.
         stalls_before = mem.request_stalls;
@@ -256,10 +256,10 @@ module tb_mem_top;
             $fatal(1, "Store miss should refill one line and write nothing to main memory");
         test_sized(0, MEM_BYTE, 0, 'h08F, 0, 'hFFFF_FF80);
         test_sized(0, MEM_BYTE, 1, 'h08F, 0, 'h0000_0080);
-        test_sized(1, MEM_HALF, 0, 'h08C, 'h0000_BEEF, 0);
-        test_sized(0, MEM_HALF, 0, 'h08C, 0, 'hFFFF_BEEF);
-        test_sized(0, MEM_HALF, 1, 'h08C, 0, 'h0000_BEEF);
-        test_sized(0, MEM_WORD, 0, 'h08C, 0, 'h80A5_BEEF);
+        test_sized(1, MEM_HALF, 0, 'h08C, 'h0000_9372, 0);
+        test_sized(0, MEM_HALF, 0, 'h08C, 0, 'hFFFF_9372);
+        test_sized(0, MEM_HALF, 1, 'h08C, 0, 'h0000_9372);
+        test_sized(0, MEM_WORD, 0, 'h08C, 0, 'h80A5_9372);
         test_sized(0, MEM_WORD, 0, 'h088, 0, mem.initial_word('h088/WORD_BYTES));
         if (l1_misses != misses_before + 1 || mem.read_requests != reads_before + WORDS_PER_LINE)
             $fatal(1, "Accesses after the refill should hit in L1");

@@ -136,10 +136,10 @@ module tb_mem_control;
         // 4. The ninth conflicting store needs a dirty writeback. Fail its
         // second beat during the initial attempt and the one allowed retry.
         reset_system();
-        for (int i = 0; i < 8; i++) store_word('h20 + i*'h400, 'hDADA_0000 + i);
+        for (int i = 0; i < 8; i++) store_word('h20 + i*'h400, 'h9307_0000 + i);
         writes_before = mem.write_requests;
         mem.fail_next('hC24, 1, 2);
-        issue_word(1, 'h2020, 'hDADA_0008, tag);
+        issue_word(1, 'h2020, 'h9307_0008, tag);
         while (!mem_fatal) @(negedge clk);
         repeat (10) begin
             @(negedge clk);
