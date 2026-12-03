@@ -46,6 +46,7 @@ module lsu
     exec_state_e              xstate_q;
     logic [LSQ_IDX_W-1:0]     cur_q;
     word_t                    raw_q;
+    logic                     response_error_q;
     logic                     misaligned_q;
 
     // Enqueue
@@ -92,6 +93,10 @@ module lsu
         sel_idx       = head_q;
         sel_fwd_data  = '0;
         older_pending = 1'b0;
+        idx_j         = '0;
+        match         = 1'b0;
+        match_full    = 1'b0;
+        match_data    = '0;
 
         // search entries in age order, starting from head
         for (int i = 0; i < LSQ_DEPTH; i++) begin
@@ -164,11 +169,11 @@ module lsu
 
     always_comb begin
         res.rob_tag                 = cur.rob_tag;
-        res.writeback_valid         = cur.writes_reg;
+        // The shared result has no fault field. Do not write back a failed load.
+        res.writeback_valid         = cur.writes_reg && !response_error_q;
         res.writeback_pdst          = cur.pdst;
 
-        // stores return no register value, loads extract requested bytes
-        res.value                   = cur.is_store ? '0 :
+        res.value                   = (cur.is_store || response_error_q) ? '0 :
             extract_load(raw_q, cur.size, cur.addr[1:0], cur.load_unsigned);
         res.under_unresolved_branch = cur.under_br;
     end
@@ -184,16 +189,17 @@ module lsu
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
-            valid_q      <= '0;
-            issued_q     <= '0;
-            done_q       <= '0;
-            head_q       <= '0;
-            tail_q       <= '0;
-            count_q      <= '0;
-            xstate_q     <= X_IDLE;
-            cur_q        <= '0;
-            raw_q        <= '0;
-            misaligned_q <= 1'b0;
+            valid_q          <= '0;
+            issued_q         <= '0;
+            done_q           <= '0;
+            head_q           <= '0;
+            tail_q           <= '0;
+            count_q          <= '0;
+            xstate_q         <= X_IDLE;
+            cur_q            <= '0;
+            raw_q            <= '0;
+            response_error_q <= 1'b0;
+            misaligned_q     <= 1'b0;
 
         end else begin
             // add new instruction to tail
@@ -222,6 +228,7 @@ module lsu
                     if (sel_found) begin
                         cur_q             <= sel_idx;
                         issued_q[sel_idx] <= 1'b1;
+                        response_error_q  <= 1'b0;
                         if (sel_fwd) begin
                             raw_q    <= sel_fwd_data;
                             xstate_q <= X_RESULT;
@@ -239,8 +246,9 @@ module lsu
                 // wait for cache response
                 X_WAIT: begin
                     if (dmem_if.response_valid) begin
-                        raw_q    <= dmem_if.read_data;
-                        xstate_q <= X_RESULT;
+                        raw_q            <= dmem_if.read_data;
+                        response_error_q <= dmem_if.error;
+                        xstate_q         <= X_RESULT;
                     end
                 end
 
